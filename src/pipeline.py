@@ -408,18 +408,25 @@ def weighted_score_frame(df, weights=APP_WEIGHTS, columns=None):
     return (num / np.maximum(den, 1e-12)).astype(np.float32)
 
 
+# Batch scores are float32 (as in the notebook), single pairs float64. A score that is exactly on a band limit,
+# e.g. (0.45·1 + 0.30·0.875) / 0.75 = 0.95, becomes 0.94999998 in float32 and would fall into the lower band,
+# so the same pair got "Manual Review" in the queue but "Auto-Match" on its score card. Compare with a
+# tolerance well below float32 resolution of a display-rounded score, so every tab gives the same decision.
+BAND_EPS = 1e-6
+
+
 def decide(score, auto_t=AUTO_MATCH_T, non_t=NON_MATCH_T):
     """Auto-Match for S >= auto_t, Manual Review for non_t <= S < auto_t, Non-Match below non_t."""
-    if score >= auto_t:
+    if score >= auto_t - BAND_EPS:
         return AUTO_MATCH
-    if score >= non_t:
+    if score >= non_t - BAND_EPS:
         return MANUAL_REVIEW
     return NON_MATCH
 
 
 def decide_array(scores, auto_t=AUTO_MATCH_T, non_t=NON_MATCH_T):
     s = np.asarray(scores, dtype=float)
-    return np.where(s >= auto_t, AUTO_MATCH, np.where(s >= non_t, MANUAL_REVIEW, NON_MATCH))
+    return np.where(s >= auto_t - BAND_EPS, AUTO_MATCH, np.where(s >= non_t - BAND_EPS, MANUAL_REVIEW, NON_MATCH))
 
 
 # ====================================================================== 7. machine learning

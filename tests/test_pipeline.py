@@ -90,6 +90,16 @@ def test_decision_boundaries():
     assert list(P.decide_array([hi, (hi + lo) / 2, lo - 0.01])) == [P.AUTO_MATCH, P.MANUAL_REVIEW, P.NON_MATCH]
 
 
+def test_float32_score_on_band_limit_gets_same_decision_as_float64():
+    # title 1.0, author 0.875, no year: S = (0.45 + 0.30 * 0.875) / 0.75 = 0.95 exactly, which float32 rounds down
+    w = {"title": 0.45, "author": 0.30, "venue": 0.0, "year": 0.25}
+    df = pd.DataFrame({"title_combined": [1.0], "author_best": [0.875], "venue_tri": [np.nan], "year": [np.nan]})
+    s32 = P.weighted_score_frame(df, w)
+    s64, _ = P.weighted_score({"title": 1.0, "author": 0.875, "venue": np.nan, "year": np.nan}, w)
+    assert float(s32[0]) < 0.95              # as float64 (what decide_array compares) it really is below the limit
+    assert P.decide_array(s32, 0.95, 0.49)[0] == P.decide(s64, 0.95, 0.49) == P.AUTO_MATCH
+
+
 def test_score_pair_without_data_explains_missing_year():
     eng = P.EntityGuard(load_data=False)
     d = P.prepare_record("An Efficient Algorithm for Entity Matching", "A. Kumar, R. Singh", "VLDB", 2005)

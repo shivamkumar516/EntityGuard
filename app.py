@@ -65,11 +65,26 @@ def _year(v):
     return "—" if _missing(v) else str(int(float(v))) if str(v).replace(".", "", 1).isdigit() else str(v)
 
 
-def read_csv(name, **kw):
+def read_csv(name, index_name=None, **kw):
+    """A results table from outputs/; index_name labels a saved pandas index (else shown as 'Unnamed: 0')."""
     path = os.path.join(OUT_DIR, name)
     if not os.path.exists(path):
         return pd.DataFrame({"missing file": [f"outputs/{name}"]})
-    return pd.read_csv(path, **kw)
+    df = pd.read_csv(path, **kw)
+    if index_name and len(df.columns) and str(df.columns[0]).startswith("Unnamed"):
+        df = df.rename(columns={df.columns[0]: index_name})
+    return df
+
+
+def int_counts(df):
+    """Float columns that only hold whole numbers (a count padded with NaN) -> nullable int, so 861 not 861.0."""
+    out = df.copy()
+    for c in out.columns:
+        if pd.api.types.is_float_dtype(out[c]):
+            v = out[c].dropna()
+            if len(v) and (v == v.round()).all():
+                out[c] = out[c].astype("Int64")
+    return out
 
 
 def read_text(name):
@@ -460,7 +475,7 @@ def create_demo(engine, stored, meta, review_csv=REVIEW_CSV):
          "this app": f"Auto-Match ≥ {engine.auto_t:.2f}; Manual Review {engine.non_t:.2f}–{engine.auto_t:.2f}; "
                      f"Non-Match < {engine.non_t:.2f}"},
     ])
-    rule_df = rounded(P.decision_rule_check(stored, meta), 4) if len(stored) else pd.DataFrame(
+    rule_df = int_counts(rounded(P.decision_rule_check(stored, meta), 4)) if len(stored) else pd.DataFrame(
         {"note": [meta.get("error", "no stored candidates")]})
     ml_df = pd.DataFrame([{"model": k, "hyper-parameter": b.get("param"), "validation F1": round(b.get("val_f1", np.nan), 4),
                            "probability threshold (val)": b.get("threshold")} for k, b in engine.models.items()])
@@ -468,6 +483,13 @@ def create_demo(engine, stored, meta, review_csv=REVIEW_CSV):
     err_cols = [c for c in ["kind", "title_d", "title_s", "author_d", "author_s", "year_d", "year_s", "S_title",
                             "S_author", "score", "in_candidates", "auto_causes", "manual_cause", "manual_note"]
                 if c in errors.columns]
+    for c in ("S_title", "S_author", "score"):          # read as text; show 0.333, not 0.33333334
+        if c in errors.columns:
+            num = pd.to_numeric(errors[c], errors="coerce")
+            errors[c] = num.round(3).map(lambda v: "" if pd.isna(v) else f"{v:.3f}")
+    for c in ("year_d", "year_s"):                       # '2000.0' -> '2000'
+        if c in errors.columns:
+            errors[c] = errors[c].map(_year).replace("—", "")
     if "manual_cause" in errors.columns:
         causes = (errors.assign(primary_cause=errors.manual_cause.str.split("; ").str[0]
                                         .replace("", "(not labelled by hand)"))
@@ -666,11 +688,12 @@ def create_demo(engine, stored, meta, review_csv=REVIEW_CSV):
                 gr.Markdown(f"**Search space:** |DBLP| × |Scholar| = {ds.get('dblp', 0):,} × {ds.get('scholar', 0):,} "
                             f"= **{ds.get('cartesian_pairs', 0):,}** cross-source pairs; "
                             f"**{ds.get('gold', 0):,}** gold matches.")
-            gr.Dataframe(read_csv("dataset_statistics.csv"), interactive=False)
+            gr.Dataframe(read_csv("dataset_statistics.csv", index_name="statistic"), interactive=False)
             img("year_distribution.png", "Records per year")
             with gr.Row():
-                gr.Dataframe(read_csv("common_venues.csv"), interactive=False, label="Most common venues")
-                gr.Dataframe(read_csv("punctuation_frequency.csv"), interactive=False, label="Punctuation in titles")
+                gr.Dataframe(int_counts(read_csv("common_venues.csv")), interactive=False, label="Most common venues")
+                gr.Dataframe(read_csv("punctuation_frequency.csv", index_name="character"), interactive=False,
+                             label="Punctuation in titles")
 
         demo.load(run_pair, [p_did, p_sid, *fields_in, show_gold], pair_out)
         # the gold checkbox re-renders what is on screen in every tab
